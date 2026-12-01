@@ -1,7 +1,14 @@
 package ba.govorimo.app;
 
 import android.Manifest;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionService;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
@@ -31,6 +38,9 @@ final class Bridge {
     private volatile boolean ttsReady;
     private SpeechRecognizer rec;
     private String pendingListen;
+    private String dialogId;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable watchdog;
 
     Bridge(MainActivity a, WebView w) {
         act = a;
@@ -82,46 +92,130 @@ final class Bridge {
         else send(id, false, "not-allowed", null);
     }
 
-    private void recognize(String id, String lang) {
-        if (rec != null) rec.destroy();
-        rec = SpeechRecognizer.createSpeechRecognizer(act);
+    /** Googleov servis za prepoznavanje ako postoji (Xiaomi/HyperOS inače daje svoj, koji ne zna bosanski). */
+    private ComponentName googleRecognizer() {
+        try {
+            List<ResolveInfo> list = act.getPackageManager().queryIntentServices(new Intent(RecognitionService.SERVICE_INTERFACE), 0);
+            ComponentName fallback = null;
+            for (ResolveInfo r : list) {
+                if (r.serviceInfo == null) continue;
+                String pkg = r.serviceInfo.packageName;
+                ComponentName c = new ComponentName(pkg, r.serviceInfo.name);
+                if ("com.google.android.googlequicksearchbox".equals(pkg)) return c;
+                if ("com.google.android.tts".equals(pkg)) fallback = c;
+            }
+            return fallback;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Intent speechIntent(String lang) {
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+        i.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[] { "hr-HR", "sr-RS" });
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
-        rec.setRecognitionListener(new RecognitionListener() {
-            private boolean finished;
+        return i;
+    }
 
+    private void clearWatchdog() {
+        if (watchdog != null) ui.removeCallbacks(watchdog);
+        watchdog = null;
+    }
+
+    private void stopRecognizer() {
+        clearWatchdog();
+        if (rec != null) {
+            try { rec.cancel(); } catch (Exception ignored) { }
+            try { rec.destroy(); } catch (Exception ignored) { }
+            rec = null;
+        }
+    }
+
+    private void recognize(String id, String lang) {
+        stopRecognizer();
+        try {
+            ComponentName g = googleRecognizer();
+            rec = g != null ? SpeechRecognizer.createSpeechRecognizer(act, g) : SpeechRecognizer.createSpeechRecognizer(act);
+        } catch (Exception e) {
+            recognizeDialog(id, lang);
+            return;
+        }
+        final boolean[] finished = { false };
+        final boolean[] ready = { false };
+        rec.setRecognitionListener(new RecognitionListener() {
             @Override public void onResults(Bundle b) {
-                if (finished) return;
-                finished = true;
-                send(id, true, null, b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                if (finished[0]) return;
+                finished[0] = true;
+                clearWatchdog();
+                ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (r == null || r.isEmpty()) send(id, false, "no-speech", null);
+                else send(id, true, null, r);
             }
 
             @Override public void onError(int e) {
-                if (finished) return;
-                finished = true;
-                if (e == ERROR_LANGUAGE_NOT_SUPPORTED && "bs-BA".equals(lang)) {
-                    recognize(id, "hr-HR");
-                    return;
-                }
-                String err = e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "not-allowed"
-                        : (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ? "no-speech"
-                        : "error-" + e;
-                send(id, false, err, null);
+                if (finished[0]) return;
+                finished[0] = true;
+                clearWatchdog();
+                if (e == ERROR_LANGUAGE_NOT_SUPPORTED && "bs-BA".equals(lang)) { recognize(id, "hr-HR"); return; }
+                if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { send(id, false, "not-allowed", null); return; }
+                if (ready[0] && (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) { send(id, false, "no-speech", null); return; }
+                // Servis ne radi kako treba (česte greške na Xiaomiju) – otvori Googleov prozor za govor.
+                stopRecognizer();
+                recognizeDialog(id, lang);
             }
 
-            @Override public void onReadyForSpeech(Bundle b) { }
-            @Override public void onBeginningOfSpeech() { }
+            @Override public void onReadyForSpeech(Bundle b) { ready[0] = true; }
+            @Override public void onBeginningOfSpeech() { ready[0] = true; }
             @Override public void onRmsChanged(float v) { }
             @Override public void onBufferReceived(byte[] bytes) { }
             @Override public void onEndOfSpeech() { }
             @Override public void onPartialResults(Bundle b) { }
             @Override public void onEvent(int t, Bundle b) { }
         });
-        rec.startListening(i);
+        // Ako se servis uopšte ne javi za 4 s, prelazimo na Googleov prozor.
+        watchdog = () -> {
+            if (finished[0] || ready[0]) return;
+            finished[0] = true;
+            stopRecognizer();
+            recognizeDialog(id, lang);
+        };
+        ui.postDelayed(watchdog, 4000);
+        try {
+            rec.startListening(speechIntent(lang));
+        } catch (Exception e) {
+            finished[0] = true;
+            stopRecognizer();
+            recognizeDialog(id, lang);
+        }
+    }
+
+    /** Rezerva: sistemski (Googleov) prozor za prepoznavanje govora. */
+    private void recognizeDialog(String id, String lang) {
+        Intent i = speechIntent(lang);
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Govorimo");
+        try {
+            dialogId = id;
+            act.startActivityForResult(i, MainActivity.REQ_SPEECH);
+        } catch (ActivityNotFoundException e) {
+            dialogId = null;
+            send(id, false, "unsupported", null);
+        } catch (Exception e) {
+            dialogId = null;
+            send(id, false, "error-dialog", null);
+        }
+    }
+
+    void onSpeechDialog(int resultCode, Intent data) {
+        String id = dialogId;
+        dialogId = null;
+        if (id == null) return;
+        ArrayList<String> r = data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        if (resultCode == Activity.RESULT_OK && r != null && !r.isEmpty()) send(id, true, null, r);
+        else send(id, false, "no-speech", null);
     }
 
     private void send(String id, boolean ok, String err, List<String> results) {
@@ -180,6 +274,6 @@ final class Bridge {
 
     void destroy() {
         if (tts != null) tts.shutdown();
-        if (rec != null) rec.destroy();
+        stopRecognizer();
     }
 }

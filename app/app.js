@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.6'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.3.7'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -244,7 +244,7 @@
           ok ? resolve(val) : reject(val);
         };
         job.reject = (e) => finish(false, e);
-        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'timeout'), 1500); }, 12000);
+        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'timeout'), 1500); }, Android ? 30000 : 12000);
         if (Android && Android.listen) {
           const id = 'r' + Date.now();
           this.pending[id] = { resolve: (v) => finish(true, v), reject: (e) => finish(false, e) };

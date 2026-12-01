@@ -18,6 +18,7 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     static final int REQ_MIC = 11;
     static final int REQ_NOTIF = 12;
+    static final int REQ_SPEECH = 13;
 
     private WebView web;
     private Bridge bridge;
@@ -113,6 +114,12 @@ public class MainActivity extends Activity {
     protected void onPause() {
         web.onPause();
         super.onPause();
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == REQ_SPEECH && bridge != null) bridge.onSpeechDialog(result, data);
     }
 
     @Override
