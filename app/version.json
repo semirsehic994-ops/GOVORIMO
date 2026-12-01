@@ -1,8 +1,8 @@
 {
-  "version": "1.3.4",
+  "version": "1.3.5",
   "notes": {
-    "tr": "Yeni: kelimelerin okunuşu yazılı. Mikrofon düzeltildi.",
-    "ar": "جديد: نطق الكلمات مكتوب بالحروف العربية. إصلاح الميكروفون."
+    "tr": "Mikrofon hatalarında teşhis kodu gösterilir.",
+    "ar": "يظهر رمز تشخيص عند خطأ الميكروفون."
   },
   "android": {
     "versionCode": 1,

@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.4'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.3.5'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -243,7 +243,7 @@
           ok ? resolve(val) : reject(val);
         };
         job.reject = (e) => finish(false, e);
-        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'no-speech'), 1500); }, 9000);
+        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'timeout'), 1500); }, 9000);
         if (Android && Android.listen) {
           const id = 'r' + Date.now();
           this.pending[id] = { resolve: (v) => finish(true, v), reject: (e) => finish(false, e) };
@@ -675,7 +675,7 @@
   function pronHTML() {
     const p = LS.pron; const t = L(); if (!p) return '';
     if (p.state === 'rec') return `<div class="pron"><div style="font-weight:900;color:#5B21B6">${esc(t.listening)}</div></div>`;
-    if (p.state === 'err') return `<div class="banner" style="margin:0">${esc(p.msg)}</div>`;
+    if (p.state === 'err') return `<div class="banner" style="margin:0">${esc(p.msg)}${p.code ? `<div class="muted small" dir="ltr" style="margin-top:4px;font-size:11px">kod: ${esc(p.code)}</div>` : ''}</div>`;
     const pc = Math.round(p.score * 100);
     return `<div class="pron"><div class="row" style="justify-content:space-between"><div style="font-size:18px;font-weight:900;color:#5B21B6">${esc(t.yourPron)}</div><div style="font-size:26px;font-weight:900;color:#5B21B6">${pc}%</div></div>
       <div class="pronbar"><div style="width:${pc}%"></div></div>
@@ -1181,7 +1181,7 @@
         if (err === 'cancelled') return;
         const t = L();
         const msg = (err === 'not-allowed' || err === 'service-not-allowed' || err === 'permission') ? t.micDenied : err === 'unsupported' ? t.noStt : err === 'network' ? t.sttNet : t.notHeard;
-        LS.pron = { state: 'err', msg }; render();
+        LS.pron = { state: 'err', msg, code: String(err || '?') + ' · ' + (Android ? 'apk' : (isStandalone() ? 'pwa' : 'web')) }; render();
       });
     },
     speakDone: () => { const ex = curEx(); if (!LS.counted.has(ex.key)) { LS.counted.add(ex.key); LS.xp += 2; } next(); },
