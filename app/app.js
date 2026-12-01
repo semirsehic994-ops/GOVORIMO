@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.7'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.3.8'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -670,7 +670,7 @@
       }
     }
     return `<div class="screen"><div class="lessontop"><button class="iconbtn" data-act="quit" aria-label="${esc(t.quit)}">${IC.x(24)}</button><div class="bar"><div style="width:${pct}%"></div></div><button class="iconbtn" data-act="report" aria-label="${esc(t.report)}" title="${esc(t.report)}">${IC.flag(22)}</button></div>
-      <div class="ex">${body}</div>${foot}</div>`;
+      <div class="ex">${ex.retry ? `<div class="retrytag">${IC.refresh(16)}${esc(t.retryBadge)}</div>` : ''}${body}</div>${foot}</div>`;
   }
   function optCls(i, ex) {
     if (LS.checked) { if (i === ex.ans) return 'good'; if (i === LS.sel) return 'badsel'; return ''; }
@@ -734,9 +734,10 @@
       LS.counted.add(ex.key); LS.graded++; S.answered++;
       if (ok) { LS.firstOk++; S.correct++; LS.xp += 2; }
     }
-    if (!ok && !LS.failed.has(ex.key)) {
-      LS.failed.add(ex.key);
-      const copy = Object.assign({}, ex);
+    // Pogrešan odgovor: pitanje ide na kraj lekcije i ponavlja se dok ne bude tačno (najviše 5 puta).
+    if (!ok && !ex.requeued && (ex.retry || 0) < 5) {
+      ex.requeued = true; LS.failed.add(ex.key);
+      const copy = Object.assign({}, ex, { retry: (ex.retry || 0) + 1, requeued: false });
       if (copy.opts) { copy.opts = shuffle(copy.opts); copy.ans = copy.opts.indexOf(copy.w); }
       if (copy.bank) copy.bank = shuffle(copy.bank);
       LS.q.push(copy);
