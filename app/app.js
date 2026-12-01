@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.9'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.4.0'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -17,6 +17,7 @@
   let BIP = null;
   const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isStandalone = () => !!(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+  const iosOtherBrowser = () => isIOS() && (/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|Snapchat/i.test(navigator.userAgent) || !/Safari\//.test(navigator.userAgent));
   const isMobile = () => /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent) || isIOS();
   const canInstall = () => !Android && !isStandalone() && (BIP || isMobile());
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); BIP = e; try { render(); } catch (x) { /* još nije spremno */ } });
@@ -225,7 +226,7 @@
     },
     async warmMic() {
       // Dozvola za mikrofon prije prepoznavanja – samo ako još nije data (zauzimanje mikrofona zna izazvati "aborted").
-      if (this.micOk || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+      if (this.micOk || isIOS() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
       try { const ps = await navigator.permissions.query({ name: 'microphone' }); if (ps.state === 'granted') { this.micOk = true; return; } } catch (e) { /* nije podržano */ }
       const st = await navigator.mediaDevices.getUserMedia({ audio: true });
       st.getTracks().forEach((t) => t.stop());
@@ -253,7 +254,7 @@
         const R = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!R) { finish(false, 'unsupported'); return; }
         // Pokušaji: bs-BA, pa ponovo bs-BA uz pauzu, pa hr-HR (gotovo isti izgovor)
-        const PLAN = [['bs-BA', 0], ['bs-BA', 700], ['hr-HR', 1200]];
+        const PLAN = isIOS() ? [['hr-HR', 0], ['hr-HR', 700], ['sr-RS', 900]] : [['bs-BA', 0], ['bs-BA', 700], ['hr-HR', 1200]];
         let step = 0;
         const again = () => { step++; if (step >= PLAN.length) return false; setTimeout(() => run(), PLAN[step][1]); return true; };
         const run = () => {
@@ -269,7 +270,7 @@
           r.onerror = (e) => {
             handled = true; if (job.cancelled || done) return;
             const err = e.error || 'error';
-            if (err === 'language-not-supported' || err === 'bad-grammar') { step = Math.max(step, 1); if (again()) return; }
+            if (err === 'language-not-supported' || err === 'bad-grammar' || (err === 'service-not-allowed' && isIOS() && !iosOtherBrowser())) { step = Math.max(step, 1); if (again()) return; }
             if ((err === 'aborted' || err === 'audio-capture' || (err === 'no-speech' && Date.now() - t0 < 1500)) && again()) return;
             finish(false, err);
           };
@@ -1185,8 +1186,8 @@
       }).catch((err) => {
         if (err === 'cancelled') return;
         const t = L();
-        const msg = (err === 'service-not-allowed' && isIOS()) ? (isStandalone() ? t.iosDictationPwa : t.iosDictation) : (err === 'not-allowed' || err === 'service-not-allowed' || err === 'permission') ? t.micDenied : err === 'unsupported' ? t.noStt : err === 'network' ? t.sttNet : t.notHeard;
-        LS.pron = { state: 'err', msg, code: String(err || '?') + ' · ' + (Android ? 'apk' : (isStandalone() ? 'pwa' : 'web')) }; render();
+        const msg = (err === 'service-not-allowed' && isIOS()) ? (iosOtherBrowser() ? t.iosUseSafari : isStandalone() ? t.iosDictationPwa : t.iosDictation) : (err === 'not-allowed' || err === 'service-not-allowed' || err === 'permission') ? t.micDenied : err === 'unsupported' ? t.noStt : err === 'network' ? t.sttNet : t.notHeard;
+        LS.pron = { state: 'err', msg, code: String(err || '?') + ' · ' + (Android ? 'apk' : (isStandalone() ? 'pwa' : (iosOtherBrowser() ? 'ios-app' : 'web'))) }; render();
       });
     },
     speakDone: () => { const ex = curEx(); if (!LS.counted.has(ex.key)) { LS.counted.add(ex.key); LS.xp += 2; } next(); },

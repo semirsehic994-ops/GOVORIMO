@@ -1,8 +1,8 @@
 {
-  "version": "1.3.9",
+  "version": "1.4.0",
   "notes": {
-    "tr": "iPhone: mikrofon için açık talimat.",
-    "ar": "آيفون: تعليمات واضحة للميكروفون."
+    "tr": "iPhone: mikrofon Hırvatça ses tanıma ile (Apple Boşnakça desteklemiyor).",
+    "ar": "آيفون: الميكروفون يستخدم التعرف الكرواتي (Apple لا تدعم البوسنية)."
   },
   "android": {
     "versionCode": 2,
