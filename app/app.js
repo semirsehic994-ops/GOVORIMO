@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.5'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.3.6'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -224,12 +224,13 @@
       if (a) { a.cancelled = true; try { a.r && a.r.abort(); } catch (e) { /* */ } clearTimeout(a.timer); a.reject && a.reject('cancelled'); }
     },
     async warmMic() {
-      // Jednom zatraži dozvolu za mikrofon prije prepoznavanja (bez ovoga prvi pokušaj na Androidu zna "visiti").
+      // Dozvola za mikrofon prije prepoznavanja – samo ako još nije data (zauzimanje mikrofona zna izazvati "aborted").
       if (this.micOk || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+      try { const ps = await navigator.permissions.query({ name: 'microphone' }); if (ps.state === 'granted') { this.micOk = true; return; } } catch (e) { /* nije podržano */ }
       const st = await navigator.mediaDevices.getUserMedia({ audio: true });
       st.getTracks().forEach((t) => t.stop());
       this.micOk = true;
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 900));
     },
     listen() {
       this.stop();
@@ -243,7 +244,7 @@
           ok ? resolve(val) : reject(val);
         };
         job.reject = (e) => finish(false, e);
-        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'timeout'), 1500); }, 9000);
+        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'timeout'), 1500); }, 12000);
         if (Android && Android.listen) {
           const id = 'r' + Date.now();
           this.pending[id] = { resolve: (v) => finish(true, v), reject: (e) => finish(false, e) };
@@ -251,9 +252,13 @@
         }
         const R = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!R) { finish(false, 'unsupported'); return; }
-        let retried = false;
-        const run = (lang, fallback) => {
+        // Pokušaji: bs-BA, pa ponovo bs-BA uz pauzu, pa hr-HR (gotovo isti izgovor)
+        const PLAN = [['bs-BA', 0], ['bs-BA', 700], ['hr-HR', 1200]];
+        let step = 0;
+        const again = () => { step++; if (step >= PLAN.length) return false; setTimeout(() => run(), PLAN[step][1]); return true; };
+        const run = () => {
           if (job.cancelled || done) return;
+          const lang = PLAN[step][0];
           const r = new R(); job.r = r; let handled = false; const t0 = Date.now();
           r.lang = lang; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
           r.onresult = (e) => {
@@ -264,19 +269,18 @@
           r.onerror = (e) => {
             handled = true; if (job.cancelled || done) return;
             const err = e.error || 'error';
-            if ((err === 'language-not-supported' || err === 'bad-grammar') && fallback) { run(fallback, null); return; }
-            // Lažni "ništa nisam čuo" odmah po pokretanju – pokušaj još jednom
-            if (!retried && (err === 'aborted' || err === 'audio-capture' || err === 'no-speech') && Date.now() - t0 < 1500) { retried = true; setTimeout(() => run(lang, fallback), 400); return; }
+            if (err === 'language-not-supported' || err === 'bad-grammar') { step = Math.max(step, 1); if (again()) return; }
+            if ((err === 'aborted' || err === 'audio-capture' || (err === 'no-speech' && Date.now() - t0 < 1500)) && again()) return;
             finish(false, err);
           };
           r.onend = () => {
             if (job.cancelled || done || handled) return;
-            if (!retried && Date.now() - t0 < 1200) { retried = true; setTimeout(() => run(lang, fallback), 400); return; }
+            if (Date.now() - t0 < 1200 && again()) return;
             setTimeout(() => finish(false, 'no-speech'), 400);
           };
-          try { r.start(); } catch (err) { if (!retried) { retried = true; setTimeout(() => run(lang, fallback), 500); } else finish(false, 'start'); }
+          try { r.start(); } catch (err) { if (!again()) finish(false, 'start'); }
         };
-        this.warmMic().then(() => run('bs-BA', 'hr-HR')).catch((e) => finish(false, e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture'));
+        this.warmMic().then(() => run()).catch((e) => finish(false, e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture'));
       });
     }
   };

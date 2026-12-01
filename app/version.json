@@ -1,8 +1,8 @@
 {
-  "version": "1.3.5",
+  "version": "1.3.6",
   "notes": {
-    "tr": "Mikrofon hatalarında teşhis kodu gösterilir.",
-    "ar": "يظهر رمز تشخيص عند خطأ الميكروفون."
+    "tr": "Mikrofon: kesilirse otomatik yeniden dener.",
+    "ar": "الميكروفون: إعادة المحاولة تلقائيًا عند الانقطاع."
   },
   "android": {
     "versionCode": 1,
