@@ -1,7 +1,7 @@
 /* Govorimo – aplikacija za učenje bosanskog jezika (PWA, radi i u Android WebView ljusci). */
 (function () {
   'use strict';
-  const APP_VERSION = '1.3.3'; // mijenja ga tools/release.mjs
+  const APP_VERSION = '1.3.4'; // mijenja ga tools/release.mjs
   // TTS_ON: aplikacija izgovara riječi (isključeno dok bosanski glas nije dovoljno dobar; za uključivanje stavite true).
   // STT_ON: korisnik govori, a aplikacija ocjenjuje izgovor (uključeno).
   const TTS_ON = false;
@@ -36,6 +36,33 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* privatni način rada */ } }
   const L = () => I[S.lang || 'tr'];
   const nat = (o) => o[S.lang || 'tr'];
+  /* Izgovor napisan slovima maternjeg jezika */
+  const PH_TR = { 'dž': 'c', lj: 'ly', nj: 'ny', c: 'ts', 'č': 'ç', 'ć': 'ç', 'đ': 'c', 'š': 'ş', 'ž': 'j', j: 'y' };
+  const PH_AR = { a: 'ا', b: 'ب', c: 'تس', 'č': 'چ', 'ć': 'چ', d: 'د', 'đ': 'ج', e: 'ي', f: 'ف', g: 'گ', h: 'خ', i: 'ي', j: 'ي', k: 'ك', l: 'ل', m: 'م', n: 'ن', o: 'و', p: 'پ', r: 'ر', s: 'س', 'š': 'ش', t: 'ت', u: 'و', v: 'ڤ', z: 'ز', 'ž': 'ژ', x: 'كس', y: 'ي', w: 'ڤ', q: 'ك' };
+  const PH_AR_INIT = { a: 'أ', e: 'إي', i: 'إي', o: 'أو', u: 'أو' };
+  function phon(text, lang) {
+    const src = String(text || '').toLowerCase();
+    if (lang === 'ar') {
+      return src.replace(/[a-zčćđšž]+/g, (w) => {
+        let out = ''; let i = 0;
+        while (i < w.length) {
+          const two = w.slice(i, i + 2);
+          if (two === 'dž') { out += 'ج'; i += 2; continue; }
+          if (two === 'lj') { out += 'لي'; i += 2; continue; }
+          if (two === 'nj') { out += 'ني'; i += 2; continue; }
+          const ch = w[i];
+          out += (i === 0 && PH_AR_INIT[ch]) || PH_AR[ch] || ch; i++;
+        }
+        return out;
+      }).replace(/\?/g, '؟').replace(/,/g, '،');
+    }
+    return src.replace(/dž|lj|nj|[cčćđšžj]/g, (m) => PH_TR[m]);
+  }
+  function phonHTML(text, size) {
+    const lang = S.lang || 'tr'; const p = phon(text, lang);
+    if (lang === 'tr' && p === String(text || '').toLowerCase()) return '';
+    return `<div class="phon" dir="${lang === 'ar' ? 'rtl' : 'ltr'}" style="font-size:${size || 17}px"><span class="muted small">${esc(L().pronLbl)}</span> <b>[${esc(p)}]</b></div>`;
+  }
 
   /* ───────────── Pomoćne funkcije ───────────── */
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -191,29 +218,65 @@
       if (this.voice && !this.voice.lang.toLowerCase().startsWith('bs') && !this.warned) { this.warned = true; toast(L().voiceMissing); }
     },
     canListen() { if (!STT_ON) return false; return !!(Android && Android.listen) || !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+    active: null, micOk: false,
+    stop() {
+      const a = this.active; this.active = null;
+      if (a) { a.cancelled = true; try { a.r && a.r.abort(); } catch (e) { /* */ } clearTimeout(a.timer); a.reject && a.reject('cancelled'); }
+    },
+    async warmMic() {
+      // Jednom zatraži dozvolu za mikrofon prije prepoznavanja (bez ovoga prvi pokušaj na Androidu zna "visiti").
+      if (this.micOk || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
+      const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+      st.getTracks().forEach((t) => t.stop());
+      this.micOk = true;
+      await new Promise((r) => setTimeout(r, 250));
+    },
     listen() {
+      this.stop();
       return new Promise((resolve, reject) => {
-        if (Android && Android.listen) { const id = 'r' + Date.now(); this.pending[id] = { resolve, reject }; Android.listen(id); return; }
-        const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!R) { reject('unsupported'); return; }
+        const job = { cancelled: false, reject: null, timer: null, r: null };
+        this.active = job;
         let done = false;
+        const finish = (ok, val) => {
+          if (done) return; done = true; clearTimeout(job.timer);
+          if (this.active === job) this.active = null;
+          ok ? resolve(val) : reject(val);
+        };
+        job.reject = (e) => finish(false, e);
+        job.timer = setTimeout(() => { try { job.r && job.r.stop(); } catch (e) { /* */ } setTimeout(() => finish(false, 'no-speech'), 1500); }, 9000);
+        if (Android && Android.listen) {
+          const id = 'r' + Date.now();
+          this.pending[id] = { resolve: (v) => finish(true, v), reject: (e) => finish(false, e) };
+          Android.listen(id); return;
+        }
+        const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!R) { finish(false, 'unsupported'); return; }
+        let retried = false;
         const run = (lang, fallback) => {
-          const r = new R(); let handled = false;
+          if (job.cancelled || done) return;
+          const r = new R(); job.r = r; let handled = false; const t0 = Date.now();
           r.lang = lang; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
           r.onresult = (e) => {
-            if (done) return; done = true; const alts = [];
+            const alts = [];
             for (const res of e.results) for (let i = 0; i < res.length; i++) alts.push(res[i].transcript);
-            resolve(alts);
+            finish(true, alts);
           };
           r.onerror = (e) => {
-            handled = true;
-            if ((e.error === 'language-not-supported' || e.error === 'bad-grammar') && fallback) { run(fallback, null); return; }
-            if (!done) { done = true; reject(e.error || 'error'); }
+            handled = true; if (job.cancelled || done) return;
+            const err = e.error || 'error';
+            if ((err === 'language-not-supported' || err === 'bad-grammar') && fallback) { run(fallback, null); return; }
+            // Lažni "ništa nisam čuo" odmah po pokretanju – pokušaj još jednom
+            if (!retried && (err === 'aborted' || err === 'audio-capture' || err === 'no-speech') && Date.now() - t0 < 1500) { retried = true; setTimeout(() => run(lang, fallback), 400); return; }
+            finish(false, err);
           };
-          r.onend = () => { setTimeout(() => { if (!done && !handled) { done = true; reject('no-speech'); } }, 400); };
-          try { r.start(); } catch (err) { if (!done) { done = true; reject('start'); } }
+          r.onend = () => {
+            if (job.cancelled || done || handled) return;
+            if (!retried && Date.now() - t0 < 1200) { retried = true; setTimeout(() => run(lang, fallback), 400); return; }
+            setTimeout(() => finish(false, 'no-speech'), 400);
+          };
+          try { r.start(); } catch (err) { if (!retried) { retried = true; setTimeout(() => run(lang, fallback), 500); } else finish(false, 'start'); }
         };
-        run('bs-BA', 'hr-HR');
+        this.warmMic().then(() => run('bs-BA', 'hr-HR')).catch((e) => finish(false, e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture'));
       });
     }
   };
@@ -506,7 +569,7 @@
     LS = { Ls, q: buildLesson(Ls), i: 0, xp: 0, firstOk: 0, graded: 0, failed: new Set(), counted: new Set(), newWords: new Set(), newTags: new Set() };
     resetEx(); S.view = 'lesson'; render(); window.scrollTo(0, 0);
   }
-  function resetEx() { Object.assign(LS, { sel: -1, checked: false, result: null, typed: '', picked: [], pron: null, autoHint: false, spoken: false }); }
+  function resetEx() { Speech.stop(); Object.assign(LS, { sel: -1, checked: false, result: null, typed: '', picked: [], pron: null, autoHint: false, spoken: false }); }
   const curEx = () => LS.q[LS.i];
 
   function lessonHTML() {
@@ -521,7 +584,7 @@
         body = `<div class="row gap8" style="color:#7C3AED;font-weight:900;font-size:15px">${IC.star(20)}${esc(t.newWord)}</div>
           <div class="card">${picHTML(w, 240, true).replace('class="pic"', 'class="pic" style="border-radius:0"')}
             <div class="col center gap8" style="padding:18px 16px 20px">
-              <div class="bigword bs">${esc(w.bs)}</div>
+              <div class="bigword bs">${esc(w.bs)}</div>${phonHTML(w.bs, 19)}
               <div class="row gap8" style="flex-wrap:wrap;justify-content:center">
                 ${w.g ? `<span class="chip ${w.g}"><span class="bs">${esc(t.genderBs[w.g])}</span>&nbsp;· ${esc(t.gender[w.g])}</span>` : ''}
                 <span class="chip">${esc(t.pos[w.pos])}</span></div>
@@ -578,7 +641,7 @@
         body = `<h2 class="prompt">${esc(TTS_ON ? t.speakTitle : t.sayIt)}</h2>
           <div class="row gap14" style="padding:14px;border-radius:24px;border:2px solid var(--line)">
             ${w ? `<div style="width:96px">${picHTML(w, 96)}</div>` : ''}
-            <div class="col gap6"><div class="bs" style="font-size:${ex.text.length > 18 ? 24 : 32}px;font-weight:900">${esc(ex.text)}</div>
+            <div class="col gap6"><div class="bs" style="font-size:${ex.text.length > 18 ? 24 : 32}px;font-weight:900">${esc(ex.text)}</div>${phonHTML(ex.text, 16)}
             <div class="muted">${esc(w ? nat(w) : nat(ex.s))}</div></div></div>
           <div class="grid2"><button class="tbtn" data-act="say" data-text="${esc(ex.text)}">${IC.spk(22)}${esc(t.listen)}</button>
             <button class="tbtn" data-act="say" data-text="${esc(ex.text)}" data-slow="1">${IC.slow(22)}${esc(t.slow)}</button></div>
@@ -1007,7 +1070,7 @@
       h += `<div class="entry ${open ? 'open' : ''}"><div class="row gap12">
         <div style="width:48px">${picHTML(w, 48)}</div>
         <button class="col grow" data-act="dictOpen" data-id="${esc(w.id)}" style="border:none;background:none;text-align:start;cursor:pointer;padding:0">
-          <span class="bs" style="font-size:20px;font-weight:900">${esc(w.bs)}</span>
+          <span class="bs" style="font-size:20px;font-weight:900">${esc(w.bs)}</span>${phonHTML(w.bs, 14)}
           <span class="muted small">${esc(nat(w))}${w.g ? ' · ' + esc(t.gender[w.g]) : ''}${forms.length ? ' · ' + esc(t.formsSeen(forms.length + 1)) : ''}</span></button>
         <button class="iconbtn" data-act="say" data-text="${esc(w.bs)}" aria-label="${esc(t.listen)}" style="background:#EFF6FF;color:#1D4ED8">${IC.spk(22)}</button></div>`;
       if (open && forms.length) {
@@ -1108,15 +1171,16 @@
     pickTok: (el) => { LS.picked.push(+el.dataset.b); Speech.speak(curEx().bank[+el.dataset.b]); render(); },
     unpick: (el) => { LS.picked.splice(+el.dataset.p, 1); render(); },
     rec: (el) => {
-      if (LS.pron && LS.pron.state === 'rec') return;
+      if (LS.pron && LS.pron.state === 'rec') { Speech.stop(); LS.pron = null; render(); return; }
       const text = el.dataset.text; LS.pron = { state: 'rec' }; render();
       Speech.listen().then((alts) => {
         const r = scorePron(text, alts); LS.pron = Object.assign({ state: 'done' }, r);
         if (!r.best) LS.pron = { state: 'err', msg: L().notHeard };
         render();
       }).catch((err) => {
+        if (err === 'cancelled') return;
         const t = L();
-        const msg = (err === 'not-allowed' || err === 'service-not-allowed' || err === 'permission') ? t.micDenied : err === 'unsupported' ? t.noStt : t.notHeard;
+        const msg = (err === 'not-allowed' || err === 'service-not-allowed' || err === 'permission') ? t.micDenied : err === 'unsupported' ? t.noStt : err === 'network' ? t.sttNet : t.notHeard;
         LS.pron = { state: 'err', msg }; render();
       });
     },

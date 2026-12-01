@@ -177,3 +177,5 @@ svg { flex-shrink: 0; }
 
 /* Izgovor aplikacije isključen (TTS_ON = false u app.js): sakrij dugmad za slušanje; mikrofon ostaje */
 body.notts [data-act="say"] { display: none !important; }
+.phon { color: #6D28D9; font-weight: 700; line-height: 1.3; unicode-bidi: isolate; }
+.phon b { font-weight: 900; }

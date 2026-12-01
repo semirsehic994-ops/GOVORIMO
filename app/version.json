@@ -1,8 +1,8 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "notes": {
-    "tr": "Yeni: uygulamayı ana ekrana simge olarak ekle.",
-    "ar": "جديد: أضف التطبيق كأيقونة إلى الشاشة الرئيسية."
+    "tr": "Yeni: kelimelerin okunuşu yazılı. Mikrofon düzeltildi.",
+    "ar": "جديد: نطق الكلمات مكتوب بالحروف العربية. إصلاح الميكروفون."
   },
   "android": {
     "versionCode": 1,
